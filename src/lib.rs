@@ -55,7 +55,7 @@ pub const LAYER_TEXT_LAYER: &str = "PDF-TEXT-LAYER";
 /// The most pages one file may hold for this reader to answer for them all.
 pub const MAX_PAGES: usize = 1000;
 /// The most entities one page may become; a page that holds more is [`ReadError::TooLarge`].
-pub const MAX_ENTITIES: usize = 1_000_000;
+pub const MAX_ENTITIES: usize = 400_000;
 const MODEL_SPACE: &str = "*Model_Space";
 /// A picture this much of the page or more makes it an image page.
 const COVER: f64 = 0.5;
@@ -241,6 +241,11 @@ fn read_inner(bytes: &[u8], page: usize) -> Result<Reading, ReadError> {
     for f in &facts {
         db.read_diagnostics.warnings.push(diagnostic(f));
     }
+    if !ends_with_eof(bytes) {
+        db.read_diagnostics.warnings.push(
+            "PDF_TRUNCATED: the file does not end with %%EOF; it may have been cut short and what is read may be incomplete".to_string(),
+        );
+    }
     if has_optional_content(&pdf) {
         db.read_diagnostics.warnings.push(
             "PDF_OPTIONAL_CONTENT: the file has optional content (layers); what is drawn may differ from what a viewer shows"
@@ -281,6 +286,16 @@ fn number(v: f64) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// Whether the file ends the way a PDF does (`%%EOF`, then at most whitespace): a file cut short does not.
+fn ends_with_eof(bytes: &[u8]) -> bool {
+    let tail = &bytes[bytes.len().saturating_sub(1024)..];
+    let end = tail
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(0, |i| i + 1);
+    tail[..end].ends_with(b"%%EOF")
 }
 
 /// Whether the catalog carries an optional-content (layer) dictionary.
@@ -349,6 +364,8 @@ fn collect(pdf: &Pdf, index: usize, build: bool) -> Result<Collected, ReadError>
             if let Entity::Text(t) = e {
                 t.common.origin = Origin::Raster;
                 t.common.confidence = Confidence::Low;
+                // Without the picture the words would stand alone on a blank sheet: they are the picture's, not part of what is drawn.
+                t.common.invisible = true;
                 t.common.layer = Ref::Resolved(LAYER_TEXT_LAYER.to_string());
             }
         }

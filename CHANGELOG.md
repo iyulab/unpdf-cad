@@ -13,3 +13,6 @@ bumps the minor version.
 - The text on a page covered by a picture is entered as `Origin::Raster`, `Confidence::Low`, on its own layer.
 - A glyph whose character the font does not name is U+FFFD, counted, and lowers the run's confidence.
 - `ReadError`: corrupt, encrypted, no pages, page out of range, too large; a panic in the interpreter is `Corrupt`.
+- A file that does not end with `%%EOF` is reported (`PDF_TRUNCATED`): it may have been cut short.
+- The text of a page covered by a picture is entered invisible whether or not the file shows it: without the picture it would stand alone.
+- A page may become at most 400,000 entities (`MAX_ENTITIES`); more is `TooLarge`.

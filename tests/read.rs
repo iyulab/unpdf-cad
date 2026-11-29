@@ -246,3 +246,46 @@ fn the_page_is_the_model_space_block_too_as_the_model_lists_what_model_space_own
     assert_eq!(block.entities, r.drawing.entities);
     assert_eq!(block.entities.len(), 2);
 }
+
+#[test]
+fn text_that_rides_on_a_covering_picture_is_not_drawn_even_when_the_file_shows_it() {
+    // A print driver can write the words of a scan as visible text under the picture; without the picture they would stand alone.
+    let pdf = common::page_with_picture(
+        "q 600 0 0 400 0 0 cm /Im1 Do Q BT /F2 12 Tf 72 300 Td (ABC) Tj ET",
+    );
+    let r = read(&pdf, 1).unwrap();
+    assert_eq!(r.pages[0].kind, PageKind::ImageWithTextLayer);
+    assert_eq!(r.pages[0].glyphs_visible, 3);
+    let t = texts(&r.drawing);
+    assert_eq!(t.len(), 1);
+    assert!(
+        t[0].common.invisible,
+        "the text layer of a scan is not part of what is drawn"
+    );
+    // The model space block holds the same entities as the top level.
+    let block = &r.drawing.tables.block_records["*Model_Space"];
+    assert_eq!(block.entities, r.drawing.entities);
+}
+
+#[test]
+fn a_file_cut_short_says_so() {
+    let whole = common::page("1 w 100 50 m 300 250 l S");
+    let ok = read(&whole, 1).unwrap();
+    assert!(!ok
+        .drawing
+        .read_diagnostics
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("PDF_TRUNCATED")));
+    let cut = &whole[..whole.len() - 40];
+    let r = read(cut, 1).unwrap();
+    assert!(
+        r.drawing
+            .read_diagnostics
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("PDF_TRUNCATED")),
+        "{:?}",
+        r.drawing.read_diagnostics.warnings
+    );
+}
