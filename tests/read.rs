@@ -50,7 +50,7 @@ fn text_is_read_with_the_characters_the_font_names_and_its_place() {
         t.start_point
     );
     assert!(
-        (t.text_height - 12.0).abs() < 0.01,
+        (t.text_height - 8.4).abs() < 0.01, // a capital letter is 0.7 of the em (font size 12)
         "height {}",
         t.text_height
     );

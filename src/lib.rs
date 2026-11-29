@@ -569,11 +569,16 @@ impl Sink {
     }
 }
 
-/// The em-square's height in page space for a glyph placed by `at`: glyphs are placed in 1/1000 em units.
+/// The height of a capital letter in page space for a glyph placed by `at`, which is what the model's
+/// `text_height` means: a PDF states the font size (the em), and a capital letter is [`CAP_HEIGHT`] of it.
 fn text_height(at: &Affine) -> f64 {
     let c = at.as_coeffs();
-    (c[2] * c[2] + c[3] * c[3]).sqrt() * UNITS_PER_EM
+    (c[2] * c[2] + c[3] * c[3]).sqrt() * UNITS_PER_EM * CAP_HEIGHT
 }
+
+/// A capital letter's height as a share of the em: the proportion the model's renderers write a font size
+/// back from (sans-serif faces measure 0.70 to 0.73).
+const CAP_HEIGHT: f64 = 0.7;
 
 /// The glyph space the interpreter places outlines in: one em is this many units.
 const UNITS_PER_EM: f64 = 1000.0;
