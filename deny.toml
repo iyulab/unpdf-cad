@@ -1,0 +1,29 @@
+# cargo-deny -- license gate for the Rust dependency graph.
+#
+# This crate is MIT and is meant to be linked by every consumer of the model, permissive and copyleft
+# alike. What must NOT happen is a copyleft component arriving through a dependency.
+#
+# Run locally: cargo deny check licenses sources
+
+[licenses]
+include-dev = true
+# Permissive only. Every entry below was observed in the current graph; this is not a speculative
+# allowlist. A new license appearing here is a decision, not a line to append when a build fails.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-3-Clause",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+]
+
+[bans]
+multiple-versions = "warn"
+
+[advisories]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
