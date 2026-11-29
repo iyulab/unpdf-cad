@@ -36,7 +36,7 @@ use uncad_model::model::{
     Confidence, EntityCommon, EntityId, EntityLinetype, LineEntity, Origin, Point3D, Ref,
     SplineEntity, TextEntity,
 };
-use uncad_model::tables::LayerRecord;
+use uncad_model::tables::{BlockRecord, LayerRecord};
 use uncad_model::{CadDatabase, Entity};
 
 pub use uncad_model;
@@ -56,6 +56,7 @@ pub const LAYER_TEXT_LAYER: &str = "PDF-TEXT-LAYER";
 pub const MAX_PAGES: usize = 1000;
 /// The most entities one page may become; a page that holds more is [`ReadError::TooLarge`].
 pub const MAX_ENTITIES: usize = 1_000_000;
+const MODEL_SPACE: &str = "*Model_Space";
 /// A picture this much of the page or more makes it an image page.
 const COVER: f64 = 0.5;
 
@@ -196,9 +197,20 @@ fn read_inner(bytes: &[u8], page: usize) -> Result<Reading, ReadError> {
     }
     let entities = drawing.unwrap_or_default();
 
+    // What model space owns is listed twice, as the model lists it: at the top level and under its block.
+    let mut tables = uncad_model::Tables::default();
+    tables.block_records.insert(
+        MODEL_SPACE.to_string(),
+        BlockRecord {
+            name: MODEL_SPACE.to_string(),
+            entities: entities.clone(),
+            base_point: Point3D::default(),
+            external_reference: None,
+        },
+    );
     let mut db = CadDatabase {
         entities,
-        tables: Default::default(),
+        tables,
         header: Default::default(),
         read_diagnostics: Default::default(),
     };

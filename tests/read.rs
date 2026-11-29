@@ -232,3 +232,17 @@ fn damaged_files_end_as_an_answer_never_a_panic_or_a_hang() {
     }
     assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
 }
+
+#[test]
+fn the_page_is_the_model_space_block_too_as_the_model_lists_what_model_space_owns_twice() {
+    let pdf = common::page("1 w 100 50 m 300 250 l S BT /F1 12 Tf 72 300 Td (SS400) Tj ET");
+    let r = read(&pdf, 1).unwrap();
+    let block = r
+        .drawing
+        .tables
+        .block_records
+        .get("*Model_Space")
+        .expect("model space is a block of the drawing");
+    assert_eq!(block.entities, r.drawing.entities);
+    assert_eq!(block.entities.len(), 2);
+}
