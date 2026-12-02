@@ -26,7 +26,7 @@ iter_over_hash_type = "warn"
 [dependencies]
 # The model the drawing is expressed in. A version dependency, never a path:
 # this crate must build from a standalone checkout.
-uncad-model = "0.12.0"
+uncad-model = "0.13.0"
 # The PDF reader and content-stream interpreter. Both are Apache-2.0 OR MIT.
 hayro-syntax = "0.9.0"
 hayro-interpret = "0.9.0"
