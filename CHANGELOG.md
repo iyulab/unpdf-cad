@@ -7,6 +7,22 @@ bumps the minor version.
 
 ## [Unreleased]
 
+### Added
+
+- `read_with(bytes, page, ReadOptions)`: the same read within limits the caller sets -- `ReadOptions::max_pages` and
+  `max_entities`, by default `MAX_PAGES` and `MAX_ENTITIES` (`read` uses the defaults).
+
+### Changed
+
+- `ReadError::TooLarge` is replaced by two errors that say which limit a file passed and by how much:
+  `TooManyPages { pages, limit }` and `PageTooLarge { page, entities, limit }` (`entities` is how many the page would
+  become). Migration: match the two variants where `TooLarge` was matched.
+
+### Fixed
+
+- Lines, curves and text carry the colour the file paints them with, as `true_color` (`0xRRGGBB`); a pattern or
+  shading paint stays by layer. Every entity was by layer before, whatever its colour on the page.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

@@ -28,7 +28,7 @@ use hayro_interpret::hayro_cmap::BfString;
 use hayro_interpret::kurbo::{Affine, BezPath, PathEl, Point};
 use hayro_interpret::{
     interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
-    ImageDrawProps, InterpreterCache, InterpreterSettings, SoftMask,
+    ImageDrawProps, InterpreterCache, InterpreterSettings, Paint, SoftMask,
 };
 use hayro_interpret::{RectExt, TransformExt};
 use hayro_syntax::{LoadPdfError, Pdf};
@@ -52,10 +52,46 @@ pub const LAYER_TEXT_HIDDEN: &str = "PDF-TEXT-HIDDEN";
 /// Layer of the text layer riding on a covering picture (character recognition's product).
 pub const LAYER_TEXT_LAYER: &str = "PDF-TEXT-LAYER";
 
-/// The most pages one file may hold for this reader to answer for them all.
+/// The most pages one file may hold, by default, for this reader to answer for them all
+/// ([`ReadOptions::max_pages`]).
 pub const MAX_PAGES: usize = 1000;
-/// The most entities one page may become; a page that holds more is [`ReadError::TooLarge`].
+/// The most entities one page may become, by default ([`ReadOptions::max_entities`]).
 pub const MAX_ENTITIES: usize = 400_000;
+
+/// The limits one read stays within. A file past a limit is an error that names the limit
+/// ([`ReadError::TooManyPages`], [`ReadError::PageTooLarge`]); a caller that knows its files are large
+/// and has the memory raises the limit (an entity costs a few hundred bytes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReadOptions {
+    /// The most pages the file may hold.
+    pub max_pages: usize,
+    /// The most entities the page read may become.
+    pub max_entities: usize,
+}
+
+impl Default for ReadOptions {
+    fn default() -> Self {
+        ReadOptions {
+            max_pages: MAX_PAGES,
+            max_entities: MAX_ENTITIES,
+        }
+    }
+}
+
+impl ReadOptions {
+    /// These options with at most `limit` pages.
+    pub fn with_max_pages(mut self, limit: usize) -> Self {
+        self.max_pages = limit;
+        self
+    }
+
+    /// These options with at most `limit` entities on the page read.
+    pub fn with_max_entities(mut self, limit: usize) -> Self {
+        self.max_entities = limit;
+        self
+    }
+}
 const MODEL_SPACE: &str = "*Model_Space";
 /// A picture this much of the page or more makes it an image page.
 const COVER: f64 = 0.5;
@@ -134,8 +170,15 @@ pub enum ReadError {
     NoPages,
     /// The page asked for does not exist.
     PageOutOfRange { page: usize, pages: usize },
-    /// The file is larger than this reader answers for (too many pages, or too many entities on a page).
-    TooLarge,
+    /// The file holds more pages than the read allows ([`ReadOptions::max_pages`]).
+    TooManyPages { pages: usize, limit: usize },
+    /// The page read would become more entities than the read allows ([`ReadOptions::max_entities`]):
+    /// `entities` is how many it would become.
+    PageTooLarge {
+        page: usize,
+        entities: usize,
+        limit: usize,
+    },
 }
 
 impl fmt::Display for ReadError {
@@ -147,7 +190,18 @@ impl fmt::Display for ReadError {
             ReadError::PageOutOfRange { page, pages } => {
                 write!(f, "the PDF has {pages} page(s); page {page} does not exist")
             }
-            ReadError::TooLarge => f.write_str("the PDF is larger than this reader reads"),
+            ReadError::TooManyPages { pages, limit } => write!(
+                f,
+                "the PDF has {pages} pages, more than the {limit} this read allows"
+            ),
+            ReadError::PageTooLarge {
+                page,
+                entities,
+                limit,
+            } => write!(
+                f,
+                "page {page} would become {entities} entities, more than the {limit} this read allows"
+            ),
         }
     }
 }
@@ -165,10 +219,15 @@ pub fn is_pdf(bytes: &[u8]) -> bool {
 /// A file the interpreter cannot get through without panicking is [`ReadError::Corrupt`]: a malformed file
 /// must end as an answer, never as a crash of the caller.
 pub fn read(bytes: &[u8], page: usize) -> Result<Reading, ReadError> {
-    std::panic::catch_unwind(|| read_inner(bytes, page)).unwrap_or(Err(ReadError::Corrupt))
+    read_with(bytes, page, ReadOptions::default())
 }
 
-fn read_inner(bytes: &[u8], page: usize) -> Result<Reading, ReadError> {
+/// [`read`] within the limits `options` sets.
+pub fn read_with(bytes: &[u8], page: usize, options: ReadOptions) -> Result<Reading, ReadError> {
+    std::panic::catch_unwind(|| read_inner(bytes, page, options)).unwrap_or(Err(ReadError::Corrupt))
+}
+
+fn read_inner(bytes: &[u8], page: usize, options: ReadOptions) -> Result<Reading, ReadError> {
     let pdf = Pdf::new(bytes.to_vec()).map_err(|e| match e {
         LoadPdfError::Decryption(_) => ReadError::Encrypted,
         LoadPdfError::Invalid => ReadError::Corrupt,
@@ -178,8 +237,11 @@ fn read_inner(bytes: &[u8], page: usize) -> Result<Reading, ReadError> {
     if count == 0 {
         return Err(ReadError::NoPages);
     }
-    if count > MAX_PAGES {
-        return Err(ReadError::TooLarge);
+    if count > options.max_pages {
+        return Err(ReadError::TooManyPages {
+            pages: count,
+            limit: options.max_pages,
+        });
     }
     if page == 0 || page > count {
         return Err(ReadError::PageOutOfRange { page, pages: count });
@@ -189,7 +251,7 @@ fn read_inner(bytes: &[u8], page: usize) -> Result<Reading, ReadError> {
     let mut drawing = None;
     for index in 0..count {
         let wanted = index + 1 == page;
-        let collected = collect(&pdf, index, wanted)?;
+        let collected = collect(&pdf, index, wanted, options.max_entities)?;
         if wanted {
             drawing = Some(collected.entities);
         }
@@ -308,13 +370,19 @@ struct Collected {
     entities: Vec<Entity>,
 }
 
-fn collect(pdf: &Pdf, index: usize, build: bool) -> Result<Collected, ReadError> {
+fn collect(
+    pdf: &Pdf,
+    index: usize,
+    build: bool,
+    max_entities: usize,
+) -> Result<Collected, ReadError> {
     let page = &pdf.pages()[index];
     let initial = page.initial_transform(false).to_kurbo();
     let (width, height) = page.render_dimensions();
     let mut sink = Sink {
         build,
-        overflow: false,
+        max_entities,
+        made: 0,
         page_area: (f64::from(width) * f64::from(height)).max(1.0),
         facts: PageFacts {
             number: index + 1,
@@ -342,8 +410,12 @@ fn collect(pdf: &Pdf, index: usize, build: bool) -> Result<Collected, ReadError>
         InterpreterSettings::default(),
     );
     interpret_page(page, &mut ctx, &mut sink);
-    if sink.overflow {
-        return Err(ReadError::TooLarge);
+    if sink.made > max_entities {
+        return Err(ReadError::PageTooLarge {
+            page: index + 1,
+            entities: sink.made,
+            limit: max_entities,
+        });
     }
     let f = &mut sink.facts;
     f.kind = if f.image_cover >= COVER {
@@ -378,7 +450,9 @@ fn collect(pdf: &Pdf, index: usize, build: bool) -> Result<Collected, ReadError>
 
 struct Sink {
     build: bool,
-    overflow: bool,
+    max_entities: usize,
+    /// Entities the page has become so far, kept or not: past the limit they are counted, not kept.
+    made: usize,
     page_area: f64,
     facts: PageFacts,
     entities: Vec<Entity>,
@@ -386,7 +460,13 @@ struct Sink {
 }
 
 impl Sink {
-    fn common(&mut self, layer: &str, confidence: Confidence, invisible: bool) -> EntityCommon {
+    fn common(
+        &mut self,
+        layer: &str,
+        confidence: Confidence,
+        invisible: bool,
+        color: Option<u32>,
+    ) -> EntityCommon {
         let ordinal = self.next;
         self.next += 1;
         EntityCommon {
@@ -396,7 +476,7 @@ impl Sink {
             source_handle: Ref::Resolved(format!("{ordinal:X}")),
             layer: Ref::Resolved(layer.to_string()),
             color_index: 256,
-            true_color: None,
+            true_color: color,
             invisible,
             linetype: EntityLinetype::ByLayer,
             linetype_scale: 1.0,
@@ -406,9 +486,8 @@ impl Sink {
     }
 
     fn push(&mut self, e: Entity) {
-        if self.entities.len() >= MAX_ENTITIES {
-            self.overflow = true;
-        } else {
+        self.made += 1;
+        if self.made <= self.max_entities {
             self.entities.push(e);
         }
     }
@@ -429,32 +508,30 @@ impl Device<'_> for Sink {
             _ => LAYER_FILL,
         };
         let t = props.transform;
+        let color = paint_color(&props.paint);
         let mut cur = Point::ZERO;
         let mut start = Point::ZERO;
         for el in path.elements() {
-            if self.overflow {
-                return;
-            }
             match *el {
                 PathEl::MoveTo(p) => {
                     cur = p;
                     start = p;
                 }
                 PathEl::LineTo(p) => {
-                    self.line(layer, t * cur, t * p);
+                    self.line(layer, color, t * cur, t * p);
                     cur = p;
                 }
                 PathEl::QuadTo(c, p) => {
-                    self.curve(layer, 2, &[t * cur, t * c, t * p]);
+                    self.curve(layer, color, 2, &[t * cur, t * c, t * p]);
                     cur = p;
                 }
                 PathEl::CurveTo(c1, c2, p) => {
-                    self.curve(layer, 3, &[t * cur, t * c1, t * c2, t * p]);
+                    self.curve(layer, color, 3, &[t * cur, t * c1, t * c2, t * p]);
                     cur = p;
                 }
                 PathEl::ClosePath => {
                     if cur != start {
-                        self.line(layer, t * cur, t * start);
+                        self.line(layer, color, t * cur, t * start);
                     }
                     cur = start;
                 }
@@ -509,7 +586,7 @@ impl Device<'_> for Sink {
         };
         let coeffs = at.as_coeffs();
         let rotation = coeffs[1].atan2(coeffs[0]);
-        let common = self.common(layer, confidence, !visible);
+        let common = self.common(layer, confidence, !visible, paint_color(&props.paint));
         let height = text_height(&at);
         self.push(Entity::Text(TextEntity {
             common,
@@ -548,12 +625,12 @@ impl Device<'_> for Sink {
 }
 
 impl Sink {
-    fn line(&mut self, layer: &str, a: Point, b: Point) {
+    fn line(&mut self, layer: &str, color: Option<u32>, a: Point, b: Point) {
         self.facts.segments += 1;
         if !self.build {
             return;
         }
-        let common = self.common(layer, Confidence::High, false);
+        let common = self.common(layer, Confidence::High, false, color);
         self.push(Entity::Line(LineEntity {
             common,
             start_point: p3(a),
@@ -561,12 +638,12 @@ impl Sink {
         }));
     }
 
-    fn curve(&mut self, layer: &str, degree: u32, points: &[Point]) {
+    fn curve(&mut self, layer: &str, color: Option<u32>, degree: u32, points: &[Point]) {
         self.facts.segments += 1;
         if !self.build {
             return;
         }
-        let common = self.common(layer, Confidence::High, false);
+        let common = self.common(layer, Confidence::High, false, color);
         let knots = (0..=degree)
             .map(|_| 0.0)
             .chain((0..=degree).map(|_| 1.0))
@@ -583,6 +660,18 @@ impl Sink {
             start_tangent: None,
             end_tangent: None,
         }));
+    }
+}
+
+/// The colour the file paints with, as `0xRRGGBB` -- the model's `true_color`. A pattern or shading has no
+/// one colour and stays `None` (by layer).
+fn paint_color(paint: &Paint<'_>) -> Option<u32> {
+    match paint {
+        Paint::Color(c) => {
+            let [r, g, b, _] = c.to_rgba().to_rgba8();
+            Some((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
+        }
+        Paint::Pattern(_) => None,
     }
 }
 

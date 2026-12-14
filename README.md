@@ -27,7 +27,7 @@ let drawing = reading.drawing; // an uncad_model::CadDatabase
 - Not a renderer, not a writer, and not a form or annotation reader.
 - Not an OCR engine: it never reads a picture. The text a recognition engine wrote is reported as what it is.
 - Not a dimension reader: a PDF holds paths and text, not the meaning of a dimension.
-- Not a guarantee about hostile files: a damaged or encrypted file is an error that says which (`ReadError`), a file with more pages or entities than the limits (`MAX_PAGES`, `MAX_ENTITIES`) is `TooLarge`, and a panic inside the interpreter is `Corrupt`. A caller that must bound time runs the read in a process it can stop.
+- Not a guarantee about hostile files: a damaged or encrypted file is an error that says which (`ReadError`), a file with more pages or a page with more entities than the read allows is `TooManyPages` or `PageTooLarge`, naming the limit (`ReadOptions`, by default `MAX_PAGES` and `MAX_ENTITIES`; `read_with` sets others), and a panic inside the interpreter is `Corrupt`. A caller that must bound time runs the read in a process it can stop.
 
 ## Status
 

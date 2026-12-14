@@ -1,7 +1,7 @@
 mod common;
 
 use uncad_model::model::{Confidence, Entity, Origin};
-use unpdf_cad::{read, PageKind, ReadError};
+use unpdf_cad::{read, read_with, PageKind, ReadError, ReadOptions};
 
 fn lines(db: &uncad_model::CadDatabase) -> Vec<[f64; 4]> {
     db.entities
@@ -287,5 +287,61 @@ fn a_file_cut_short_says_so() {
             .any(|w| w.starts_with("PDF_TRUNCATED")),
         "{:?}",
         r.drawing.read_diagnostics.warnings
+    );
+}
+
+#[test]
+fn a_page_past_the_entity_limit_names_the_page_how_many_and_the_limit() {
+    let pdf = common::page("1 w 0 0 m 10 0 l 10 10 l 0 10 l S");
+    assert_eq!(
+        read_with(&pdf, 1, ReadOptions::default().with_max_entities(2)),
+        Err(ReadError::PageTooLarge {
+            page: 1,
+            entities: 3,
+            limit: 2
+        })
+    );
+    let r = read_with(&pdf, 1, ReadOptions::default().with_max_entities(3)).unwrap();
+    assert_eq!(lines(&r.drawing).len(), 3);
+    assert_eq!(
+        ReadError::PageTooLarge {
+            page: 1,
+            entities: 3,
+            limit: 2
+        }
+        .to_string(),
+        "page 1 would become 3 entities, more than the 2 this read allows"
+    );
+}
+
+#[test]
+fn a_file_past_the_page_limit_says_how_many_pages_and_the_limit() {
+    let pdf = common::page("1 w 0 0 m 10 0 l S");
+    assert_eq!(
+        read_with(&pdf, 1, ReadOptions::default().with_max_pages(0)),
+        Err(ReadError::TooManyPages { pages: 1, limit: 0 })
+    );
+    assert_eq!(ReadOptions::default().max_entities, unpdf_cad::MAX_ENTITIES);
+}
+
+#[test]
+fn a_line_and_text_carry_the_colour_the_file_paints_them_with() {
+    let pdf = common::page(
+        "1 0 0 RG 1 w 0 0 m 10 0 l S 0 0.5 0 rg BT /F1 12 Tf 72 300 Td (R) Tj ET 0 G 0 10 m 10 10 l S",
+    );
+    let r = read(&pdf, 1).unwrap();
+    let colours: Vec<_> = r
+        .drawing
+        .entities
+        .iter()
+        .map(|e| (e.type_name().to_string(), e.common().true_color))
+        .collect();
+    assert_eq!(
+        colours,
+        vec![
+            ("LINE".to_string(), Some(0xFF_00_00)),
+            ("TEXT".to_string(), Some(0x00_80_00)),
+            ("LINE".to_string(), Some(0x00_00_00)),
+        ]
     );
 }
