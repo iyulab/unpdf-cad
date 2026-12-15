@@ -1,6 +1,6 @@
 [package]
 name = "unpdf-cad"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # Minimum supported Rust version: the PDF interpreter this crate reads through
 # (`hayro`) requires it. The other readers of this family build with 1.88; only

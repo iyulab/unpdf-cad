@@ -7,6 +7,8 @@ bumps the minor version.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 
 - `read_with(bytes, page, ReadOptions)`: the same read within limits the caller sets -- `ReadOptions::max_pages` and
